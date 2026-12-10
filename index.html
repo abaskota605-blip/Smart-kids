@@ -24,4 +24,47 @@ $('logout').onclick=async()=>{if(busy)return;await signOut(auth)};
 function apply(s){db=s.exists()?{...empty(),...s.data().data}:empty();revision=s.exists()?s.data().revision:0;render();}
 onAuthStateChanged(auth,async u=>{const g=++generation;if(stop)stop();hide();if(!u)return;try{const role=await getDocFromServer(doc(store,'users',u.uid));if(role.data()?.role!=='admin')throw Error('role');const snap=await getDocFromServer(ref);if(g!==generation)return;apply(snap);ready=true;$('login').hidden=true;$('main').hidden=false;$('nav').hidden=false;$('logout').hidden=false;sync('متصل • حفظ سحابي');stop=onSnapshot(ref,{includeMetadataChanges:true},s=>{if(g!==generation||busy||s.metadata.fromCache||s.metadata.hasPendingWrites)return;apply(s);},()=>{sync('تعذر الاتصال');});}catch{if(g===generation){await signOut(auth);msg('تعذر التحقق من صلاحية الإدارة أو الاتصال.');}}});
 window.cloudSave=async()=>{if(!ready||busy)return;busy=true;document.body.classList.add('busy');const g=generation, expected=revision, payload=JSON.parse(JSON.stringify(db));sync('جاري الحفظ...');try{await runTransaction(store,async tx=>{const s=await tx.get(ref);if((s.exists()?s.data().revision:0)!==expected)throw Error('conflict');tx.set(ref,{data:payload,revision:expected+1});});if(g===generation){revision=expected+1;sync('تم الحفظ');}}catch{if(g===generation){alert('لم يتم الحفظ. قد يكون الاتصال ضعيفًا أو تم تعديل البيانات من جهاز آخر. أعيدي المحاولة بعد مراجعة البيانات.');try{apply(await getDocFromServer(ref));}catch{hide();await signOut(auth);}}}finally{busy=false;document.body.classList.remove('busy');if(ready&&g===generation)render();}};
-</script></html>
+
+</script>
+<script>
+const previousRender=render;
+let paymentFilter='all';
+function paymentInfo(k){
+ const fee=Math.max(0,Number(k.fee)||0);
+ const paid=Math.round(db.payments.filter(p=>String(p.kidId)===String(k.id)&&p.month===month).reduce((s,p)=>s+Number(p.amount||0),0)*100)/100;
+ const remaining=Math.max(0,Math.round((fee-paid)*100)/100);
+ return {fee,paid,remaining,state:!fee?'unknown':!paid?'unpaid':remaining?'partial':'paid'};
+}
+function addMonthlyPayment(id,full){
+ const k=db.kids.find(x=>x.id===id);if(!k)return;
+ const r=paymentInfo(k);if(!r.fee||!r.remaining)return;
+ const v=full?String(r.remaining):prompt('المبلغ المدفوع بالجنيه',r.remaining);
+ if(v===null)return;const amount=Number(v);
+ if(!Number.isFinite(amount)||amount<=0||amount>r.remaining||Math.round(amount*100)/100!==amount)return alert('راجعي المبلغ');
+ if(!confirm('تسجيل '+amount+' جنيه للطفل '+k.name+' عن شهر '+month+'؟'))return;
+ db.payments.push({id:Date.now(),kidId:k.id,name:k.name,amount,date:today(),month});save();
+}
+function correctPayment(id){
+ const p=db.payments.find(x=>x.id===id);if(!p)return;
+ const v=prompt('تصحيح الدفعة — صفر لإلغائها',p.amount);if(v===null||!v.trim())return;
+ const amount=Number(v);if(!Number.isFinite(amount)||amount<0||Math.round(amount*100)/100!==amount)return alert('راجعي المبلغ');
+ if(!confirm('تأكيد تصحيح الدفعة؟'))return;
+ if(amount===0)db.payments=db.payments.filter(x=>x.id!==id);else p.amount=amount;save();
+}
+function searchPayments(){const q=$('paymentSearch').value.trim().toLowerCase();document.querySelectorAll('.paymentChild').forEach(el=>el.hidden=!el.dataset.name.toLowerCase().includes(q));}
+render=function(){
+ previousRender();if(tab!==3)return;
+ const rows=db.kids.map(k=>({...k,...paymentInfo(k)}));
+ const count=s=>rows.filter(k=>k.state===s).length;
+ const labels={paid:'دفع بالكامل',unpaid:'لم يدفع',partial:'دفع جزئي',unknown:'الاشتراك غير محدد'};
+ const colors={paid:'#16803c',unpaid:'#c62828',partial:'#b7791f',unknown:'#657773'};
+ $('main').innerHTML=`<h2>متابعة الاشتراكات الشهرية</h2><article><label>اختاري الشهر</label><input type="month" value="${esc(month)}" onchange="if(this.value){month=this.value;render()}"></article>
+ <div class="stats">${['paid','unpaid','partial'].map(s=>`<div><b style="color:${colors[s]}">${count(s)}</b>${labels[s]}</div>`).join('')}</div>
+ <article><p>إجمالي المحصل: ${money(db.payments.filter(p=>p.month===month).reduce((s,p)=>s+Number(p.amount||0),0))} جنيه</p><p>إجمالي المتبقي: ${money(rows.reduce((s,k)=>s+k.remaining,0))} جنيه</p><small>أطفال بدون اشتراك محدد: ${count('unknown')}</small></article>
+ <article><input id="paymentSearch" placeholder="ابحثي عن اسم الطفل" oninput="searchPayments()"><select onchange="paymentFilter=this.value;render()">${[['all','كل الأطفال'],...Object.entries(labels)].map(([v,l])=>`<option value="${v}" ${paymentFilter===v?'selected':''}>${l}</option>`).join('')}</select></article>
+ ${rows.filter(k=>paymentFilter==='all'||k.state===paymentFilter).map(k=>`<article class="paymentChild" data-name="${esc(k.name)}" style="border-right:5px solid ${colors[k.state]}"><h2>${esc(k.name)}</h2><b style="color:${colors[k.state]}">● ${labels[k.state]}</b><p>الاشتراك: ${money(k.fee)} جنيه</p><p style="color:#16803c">المدفوع: ${money(k.paid)} جنيه</p><p style="color:#c62828">المتبقي: ${money(k.remaining)} جنيه</p>${k.fee>0&&k.remaining>0?`<button onclick="addMonthlyPayment(${k.id},true)">✓ دفع باقي الاشتراك بالكامل</button><button onclick="addMonthlyPayment(${k.id},false)">تسجيل مبلغ مدفوع</button>`:''}${k.state==='unknown'?`<button onclick="go(1);editKid(${k.id})">تحديد قيمة الاشتراك</button>`:''}</article>`).join('')}
+ <h2>سجل الدفعات لهذا الشهر</h2>${db.payments.map((p,i)=>p.month===month?`<article><b>${esc(p.name)}</b><p>${money(p.amount)} جنيه</p><p>تاريخ الدفع: ${esc(p.date||'غير مسجل')}</p><button onclick="receipt(${i})">طباعة إيصال الدفع</button><button onclick="correctPayment(${p.id})">تعديل المبلغ المدفوع</button></article>`:'').join('')}
+ ${db.payments.some(p=>!p.month)?'<article>توجد دفعات قديمة بدون شهر محدد. لم يتم حذفها أو احتسابها ضمن هذا الشهر.</article>':''}<small>المبالغ المطلوبة محسوبة حسب قيمة الاشتراك الحالية لكل طفل.</small>`;
+};
+</script>
+</html>

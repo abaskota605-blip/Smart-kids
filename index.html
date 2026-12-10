@@ -67,4 +67,33 @@ render=function(){
  ${db.payments.some(p=>!p.month)?'<article>توجد دفعات قديمة بدون شهر محدد. لم يتم حذفها أو احتسابها ضمن هذا الشهر.</article>':''}<small>المبالغ المطلوبة محسوبة حسب قيمة الاشتراك الحالية لكل طفل.</small>`;
 };
 </script>
+
+<script>
+const expensesPreviousRender=render;
+function childSupplies(k,kind){return db.supplies.map((r,i)=>({r,i})).filter(({r})=>r.kind===kind&&(r.kidId!=null?String(r.kidId)===String(k.id):r.child===k.name&&db.kids.filter(x=>x.name===k.name).length===1));}
+function supplyForChild(id,kind,index=-1){
+ const k=db.kids.find(x=>x.id===id);if(!k)return;
+ const old=index>=0?db.supplies[index]:null;
+ if(old&&!childSupplies(k,kind).some(x=>x.i===index))return;
+ const details=prompt('المقاس أو التفاصيل',old?.details||'');if(details===null)return;
+ const priceText=prompt('المبلغ المطلوب بالجنيه',old?.price??'');if(priceText===null||!priceText.trim())return;
+ const paidText=prompt('إجمالي المبلغ المدفوع بالجنيه',old?.paid??0);if(paidText===null||!paidText.trim())return;
+ const price=Number(priceText),paid=Number(paidText);
+ if(!Number.isFinite(price)||!Number.isFinite(paid)||price<0||paid<0||paid>price)return alert('راجعي المبالغ');
+ const received=prompt('اكتبي 1 إذا استلم أو 0 إذا لم يستلم',old?.received==='استلم'?'1':'0');if(received===null)return;if(!['0','1'].includes(received))return alert('اختاري 1 أو 0');
+ if(!confirm('حفظ '+kind+' للطفل '+k.name+'؟'))return;
+ const r={...old,kidId:k.id,child:k.name,kind,details,price,paid,received:received==='1'?'استلم':'لم يستلم',notes:old?.notes||''};
+ if(index>=0)db.supplies[index]=r;else db.supplies.push(r);save();
+}
+function expenseChildSearch(){const q=$('expenseChildQuery').value.trim().toLowerCase();document.querySelectorAll('.expenseChild').forEach(el=>el.hidden=!el.dataset.name.toLowerCase().includes(q));}
+render=function(){
+ expensesPreviousRender();if(tab!==4)return;
+ const main=$('main');const old=main.innerHTML;
+ main.innerHTML=`<h2>مصروفات الأطفال</h2><article><label>شهر الاشتراك</label><input type="month" value="${esc(month)}" onchange="if(this.value){month=this.value;render()}"><input id="expenseChildQuery" placeholder="ابحثي عن طفل" oninput="expenseChildSearch()"><small>الزي والكتب غير مرتبطين بالشهر. الاشتراك حسب الشهر المختار.</small></article>`+db.kids.map(k=>{
+ const p=paymentInfo(k);let required=p.fee,paid=p.paid,remaining=p.remaining;
+ const sections=['زي','كتب'].map(kind=>{const records=childSupplies(k,kind);return `<h3>${kind}</h3>`+records.map(({r,i})=>{const a=Number(r.price)||0,b=Number(r.paid)||0;required+=a;paid+=b;remaining+=Math.max(0,a-b);return `<p>${esc(r.details)} — ${money(a)} جنيه</p><p style="color:${b>=a?'#16803c':b>0?'#b7791f':'#c62828'}">${b>=a?'دفع بالكامل':b>0?'دفع جزئي':'لم يدفع'} — المدفوع ${money(b)} — المتبقي ${money(Math.max(0,a-b))}</p><p>${esc(r.received)}</p><button onclick="supplyForChild(${k.id},'${kind}',${i})">تعديل الدفع والاستلام</button>`}).join('')+`<button onclick="supplyForChild(${k.id},'${kind}')">+ إضافة ${kind}</button>`;}).join('<hr>');
+ return `<article class="expenseChild" data-name="${esc(k.name)}"><h2>${esc(k.name)}</h2><h3>الاشتراك الشهري</h3><p>${p.fee===0?'الاشتراك غير محدد':p.remaining===0?'دفع بالكامل':p.paid>0?'دفع جزئي':'لم يدفع'} — المدفوع ${money(p.paid)} — المتبقي ${money(p.remaining)}</p>${p.remaining>0?`<button onclick="addMonthlyPayment(${k.id},true)">دفع باقي الاشتراك</button><button onclick="addMonthlyPayment(${k.id},false)">دفع جزء</button>`:''}<hr>${sections}<hr><p>إجمالي المطلوب المسجل: ${money(required)} جنيه</p><p style="color:#16803c">إجمالي المدفوع: ${money(paid)} جنيه</p><p style="color:#c62828">إجمالي المتبقي: ${money(remaining)} جنيه</p></article>`;
+ }).join('')+`<h2>مصروفات تشغيل الحضانة</h2>`+old;
+};
+</script>
 </html>

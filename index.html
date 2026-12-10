@@ -96,4 +96,59 @@ render=function(){
  }).join('')+`<h2>مصروفات تشغيل الحضانة</h2>`+old;
 };
 </script>
+ <script>
+const finalPreviousRender=render;
+const activeKid=k=>!k.inactive;
+function kidLifecycle(id,action){
+ const k=db.kids.find(x=>x.id===id);if(!k)return;
+ if(action==='delete'){
+ if(!confirm('حذف '+k.name+' نهائياً من قائمة الأطفال؟ ستظل سجلات الدفع والحضور القديمة محفوظة.'))return;
+ if(!confirm('تأكيد الحذف النهائي؟'))return;
+ db.supplies.forEach(r=>{if(r.kidId==null&&r.child===k.name&&db.kids.filter(x=>x.name===k.name).length===1)r.kidId=k.id;});
+ db.kids=db.kids.filter(x=>x.id!==id);if(kidEdit===id)kidEdit=null;
+ }else{if(!confirm((action==='stop'?'إيقاف ':'إعادة تنشيط ')+k.name+'؟'))return;k.inactive=action==='stop';if(kidEdit===id)kidEdit=null;}
+ save();
+}
+function fixChildPayment(id){
+ const k=db.kids.find(x=>x.id===id);if(!k)return;
+ const records=db.payments.map((p,i)=>({p,i})).filter(({p})=>String(p.kidId)===String(id)&&p.month===month);
+ if(!records.length)return alert('لا توجد دفعات لهذا الشهر');
+ const panel=$('fix-'+id);if(panel){panel.hidden=!panel.hidden;return;}
+}
+function fixPaymentAt(i,remove){
+ const p=db.payments[i];if(!p||p.month!==month)return;
+ let amount=0;
+ if(!remove){const v=prompt('المبلغ الصحيح لهذه الدفعة',p.amount);if(v===null||!v.trim())return;amount=Number(v);if(!Number.isFinite(amount)||amount<0||Math.round(amount*100)!==Math.round(amount*10000)/100)return alert('راجعي المبلغ');}
+ if(!confirm(amount===0?'حذف هذه الدفعة فقط؟':'حفظ المبلغ الصحيح؟'))return;
+ if(amount===0)db.payments.splice(i,1);else p.amount=amount;save();
+}
+function paymentTools(k){
+ const p=paymentInfo(k),extra=Math.max(0,p.paid-p.fee);
+ const records=db.payments.map((p,i)=>({p,i})).filter(({p})=>String(p.kidId)===String(k.id)&&p.month===month);
+ return (p.fee>0&&extra>0?`<p style="color:#b7791f">⚠ مبلغ زائد: ${money(extra)} جنيه</p>`:'')+`<button onclick="fixChildPayment(${k.id})">تعديل المدفوع / حذف دفعة مكررة</button><section id="fix-${k.id}" hidden>${records.map(({p,i})=>`<div style="border-top:1px solid #ddd;padding:8px"><p>${money(p.amount)} جنيه — ${esc(p.date||'غير مؤرخ')}</p><button onclick="fixPaymentAt(${i},false)">تعديل هذه الدفعة</button><button style="color:#c62828" onclick="fixPaymentAt(${i},true)">حذف هذه الدفعة</button></div>`).join('')}</section>`;
+}
+render=function(){
+ const all=db.kids;
+ // Filter only while rendering current operational screens, never while saving.
+ if([0,3,4,7].includes(tab))db.kids=all.filter(activeKid);
+ try{finalPreviousRender();}finally{db.kids=all;}
+ const main=$('main');
+ if(tab===1){
+ const cards=Array.from(main.querySelectorAll('article')).slice(1);
+ const archive=document.createElement('section');archive.innerHTML='<h2>الأطفال المنقطعون</h2>';
+ all.forEach((k,i)=>{const card=cards[i];if(!card)return;
+ card.insertAdjacentHTML('beforeend',`<p>${k.inactive?'منقطع عن الحضانة':'مسجل بالحضانة'}</p><button onclick="kidLifecycle(${k.id},'${k.inactive?'restore':'stop'}')">${k.inactive?'إعادة تنشيط الطفل':'إيقاف الطفل'}</button><button style="color:#c62828" onclick="kidLifecycle(${k.id},'delete')">حذف الطفل نهائياً</button>`);
+ if(k.inactive)archive.appendChild(card);
+ });if(archive.children.length===1)archive.insertAdjacentHTML('beforeend','<p>لا يوجد أطفال منقطعون</p>');main.appendChild(archive);
+ }
+ if(tab===3||tab===4){
+ const selector=tab===3?'.paymentChild':'.expenseChild';
+ const cards=Array.from(main.querySelectorAll(selector));
+ const kids=all.filter(activeKid).filter(k=>tab!==3||paymentFilter==='all'||paymentInfo(k).state===paymentFilter);
+ cards.forEach((card,i)=>{if(kids[i])card.insertAdjacentHTML('beforeend',paymentTools(kids[i]));});
+ if(tab===3){const inactive=all.filter(k=>k.inactive&&db.payments.some(p=>String(p.kidId)===String(k.id)&&p.month===month));if(inactive.length)main.insertAdjacentHTML('beforeend','<h2>دفعات الأطفال المنقطعين</h2>'+inactive.map(k=>`<article><b>${esc(k.name)}</b><p>المدفوع: ${money(paymentInfo(k).paid)} جنيه</p>${paymentTools(k)}</article>`).join(''));}
+ }
+};
+</script>
 </html>
+
